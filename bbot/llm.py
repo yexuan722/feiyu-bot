@@ -29,8 +29,33 @@ def endpoint(base_url: str) -> str:
     return f"{base}/chat/completions"
 
 
+def record_usage(cfg: dict, store, usage: dict) -> float:
+    """按 token 用量算钱，记进当天的账。返回这次花了多少元。"""
+    try:
+        prompt = int((usage or {}).get("prompt_tokens") or 0)
+        completion = int((usage or {}).get("completion_tokens") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    budget = cfg.get("budget", {})
+    price_in = float(budget.get("price_in_per_m", 2.0))
+    price_out = float(budget.get("price_out_per_m", 8.0))
+    cost = prompt / 1_000_000 * price_in + completion / 1_000_000 * price_out
+    if cost > 0 and store is not None:
+        store.add_spend(cost)
+    return cost
+
+
+def remaining_budget(cfg: dict, store) -> float:
+    """今天还剩多少额度（元）。"""
+    daily = float(cfg.get("budget", {}).get("daily_cny", 1.0))
+    if store is None:
+        return daily
+    return max(0.0, daily - store.spend_today())
+
+
 def chat(cfg: dict, messages: list[dict], temperature: float | None = None,
-         max_tokens: int | None = None, timeout: float | None = None) -> str:
+         max_tokens: int | None = None, timeout: float | None = None,
+         store=None) -> str:
     llm = cfg.get("llm", {})
     if not available(cfg):
         raise LLMError("还没配模型（config.json 的 llm.base_url / llm.model）")
@@ -59,6 +84,8 @@ def chat(cfg: dict, messages: list[dict], temperature: float | None = None,
             choices = body.get("choices") or []
             if not choices:
                 raise LLMError(f"模型没返回 choices：{json.dumps(body, ensure_ascii=False)[:200]}")
+            if store is not None:
+                record_usage(cfg, store, body.get("usage") or {})
             return (choices[0].get("message") or {}).get("content", "")
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:200]

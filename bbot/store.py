@@ -73,8 +73,27 @@ CREATE TABLE IF NOT EXISTS seen (
     bvid    TEXT PRIMARY KEY,
     created REAL
 );
+CREATE TABLE IF NOT EXISTS watch_log (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    day          TEXT,
+    bvid         TEXT,
+    aid          INTEGER,
+    title        TEXT,
+    up           TEXT,
+    duration     INTEGER,
+    sub_chars    INTEGER DEFAULT 0,
+    comments_read INTEGER DEFAULT 0,
+    replies      INTEGER DEFAULT 0,
+    cost         REAL DEFAULT 0,
+    created      REAL
+);
+CREATE TABLE IF NOT EXISTS replied_comments (
+    rpid     INTEGER PRIMARY KEY,
+    created  REAL
+);
 CREATE INDEX IF NOT EXISTS idx_drafts_status ON drafts(status);
 CREATE INDEX IF NOT EXISTS idx_feed_score ON feed(score);
+CREATE INDEX IF NOT EXISTS idx_watch_day ON watch_log(day);
 """
 
 DRAFT_FIELDS = (
@@ -302,6 +321,94 @@ class Store:
             (key, str(value), str(value)),
         )
         self.conn.commit()
+
+    # ------------------------------------------------------------ 预算 / 观看
+
+    def add_spend(self, amount: float) -> float:
+        """累加今天的模型花费（元），返回累加后的总额。"""
+        if amount <= 0:
+            return self.spend_today()
+        key = "spend_" + time.strftime("%Y-%m-%d")
+        current = float(self.get_meta(key, "0") or 0)
+        total = round(current + float(amount), 6)
+        self.set_meta(key, f"{total:.6f}")
+        return total
+
+    def spend_today(self) -> float:
+        return float(self.get_meta("spend_" + time.strftime("%Y-%m-%d"), "0") or 0)
+
+    def add_watch_log(self, **fields) -> int:
+        row = {
+            "day": fields.get("day") or time.strftime("%Y-%m-%d"),
+            "bvid": fields.get("bvid", ""),
+            "aid": int(fields.get("aid") or 0),
+            "title": fields.get("title", ""),
+            "up": fields.get("up", ""),
+            "duration": int(fields.get("duration") or 0),
+            "sub_chars": int(fields.get("sub_chars") or 0),
+            "comments_read": int(fields.get("comments_read") or 0),
+            "replies": int(fields.get("replies") or 0),
+            "cost": float(fields.get("cost") or 0),
+            "created": time.time(),
+        }
+        cur = self.conn.execute(
+            "INSERT INTO watch_log (day,bvid,aid,title,up,duration,sub_chars,comments_read,"
+            "replies,cost,created) VALUES (:day,:bvid,:aid,:title,:up,:duration,:sub_chars,"
+            ":comments_read,:replies,:cost,:created)",
+            row,
+        )
+        self.conn.commit()
+        return int(cur.lastrowid)
+
+    def watch_logs(self, day: str | None = None) -> list[dict]:
+        day = day or time.strftime("%Y-%m-%d")
+        rows = self.conn.execute(
+            "SELECT * FROM watch_log WHERE day = ? ORDER BY id ASC", (day,)
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def watched_today(self) -> int:
+        row = self.conn.execute(
+            "SELECT COUNT(*) AS n FROM watch_log WHERE day = ?", (time.strftime("%Y-%m-%d"),)
+        ).fetchone()
+        return int(row["n"])
+
+    def was_replied(self, rpid: int) -> bool:
+        row = self.conn.execute(
+            "SELECT 1 FROM replied_comments WHERE rpid = ?", (int(rpid),)
+        ).fetchone()
+        return row is not None
+
+    def mark_replied(self, rpid: int) -> None:
+        try:
+            self.conn.execute(
+                "INSERT INTO replied_comments (rpid, created) VALUES (?, ?)",
+                (int(rpid), time.time()),
+            )
+            self.conn.commit()
+        except sqlite3.IntegrityError:
+            pass
+
+    def replied_today(self) -> int:
+        cutoff = time.time() - 86400
+        row = self.conn.execute(
+            "SELECT COUNT(*) AS n FROM replied_comments WHERE created > ?", (cutoff,)
+        ).fetchone()
+        return int(row["n"])
+
+    def drafts_since(self, since: float, kind: str | None = None) -> list[dict]:
+        if kind:
+            rows = self.conn.execute(
+                "SELECT * FROM drafts WHERE status = 'sent' AND sent_at > ? AND kind = ?"
+                " ORDER BY sent_at ASC",
+                (since, kind),
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                "SELECT * FROM drafts WHERE status = 'sent' AND sent_at > ? ORDER BY sent_at ASC",
+                (since,),
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     def pending_notify(self) -> list[dict]:
         rows = self.conn.execute(

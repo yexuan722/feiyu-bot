@@ -107,6 +107,30 @@ DEFAULTS: dict = {
         "webhook_enabled": False,
     },
     "server": {"host": "127.0.0.1", "port": 8765},
+    "budget": {
+        # 每天最多花多少（元）。按接口返回的 token 用量累加，花完就停手。
+        "daily_cny": 1.0,
+        "price_in_per_m": 2.0,
+        "price_out_per_m": 8.0,
+    },
+    "watch": {
+        "enabled": True,
+        "per_day": 3,
+        "max_duration_minutes": 30,
+        "read_subtitle": True,
+        "max_subtitle_chars": 6000,
+        "comments_read": 20,
+        "replies_min": 1,
+        "replies_max": 3,
+        "at": "14:00",
+        "skip_keywords": ["抽奖", "广告", "代练", "私信我"],
+    },
+    "report": {
+        "enabled": True,
+        # 大号 UID：每日鱼报私信发到这里（最好和这个号互关）
+        "to_uid": "",
+        "at": "09:05",
+    },
     "watchdog": {
         # 多久检查一次（秒）。太短白耗电，太长死了没人管。
         "interval_seconds": 180,

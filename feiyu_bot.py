@@ -635,6 +635,41 @@ def cmd_resume(args) -> int:
     return 1
 
 
+def cmd_watch(args) -> int:
+    from bbot import watch as watch_mod
+
+    cfg, store, client = build(args)
+    result = watch_mod.run_once(store, client, cfg, dry_run=args.dry_run)
+    if args.dry_run:
+        print("\n（演练模式：只生成，没有发出去，也不计观看次数）")
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    print(f"\n今日已花：{store.spend_today():.3f} / {cfg.get('budget', {}).get('daily_cny', 1.0):.2f} 元")
+    return 0
+
+
+def cmd_report(args) -> int:
+    from bbot import report as report_mod
+
+    cfg, store, client = build(args)
+    ok, message = report_mod.send(store, client, cfg, day=args.day, dry_run=args.dry_run)
+    if args.dry_run and ok:
+        print("===== 鱼报预览（没有发出去）=====\n")
+        print(message)
+        return 0
+    print(("✓ " if ok else "× ") + message)
+    return 0 if ok else 1
+
+
+def cmd_spend(args) -> int:
+    cfg, store, client = build(args)
+    daily = cfg.get("budget", {}).get("daily_cny", 1.0)
+    print(f"今日已花：{store.spend_today():.4f} 元 / 上限 {daily:.2f} 元")
+    print(f"今日观看：{store.watched_today()} 条 · 回复评论：{store.replied_today()} 条")
+    for row in store.watch_logs():
+        print(f"  · 《{row['title'][:24]}》 字幕 {row['sub_chars']} 字 · 回 {row['replies']} 条")
+    return 0
+
+
 def cmd_list(args) -> int:
     cfg, store, client = build(args)
     rows = store.list_drafts(args.status, 50)
@@ -889,6 +924,15 @@ def main() -> int:
     sub.add_parser("pause", parents=[GLOBAL], help="暂停：停 bot 并让看门狗别管")
     sub.add_parser("resume", parents=[GLOBAL], help="恢复：放开暂停并拉起 bot")
 
+    watch_parser = sub.add_parser("watch", parents=[GLOBAL], help="手动跑一轮「看视频+回评论」")
+    watch_parser.add_argument("--dry-run", action="store_true", help="只生成不发送")
+
+    report_parser = sub.add_parser("report", parents=[GLOBAL], help="把昨日鱼报私信给大号")
+    report_parser.add_argument("--dry-run", action="store_true", help="只预览不发送")
+    report_parser.add_argument("--day", default=None, help="指定日期 YYYY-MM-DD（默认昨天）")
+
+    sub.add_parser("spend", parents=[GLOBAL], help="看今天花了多少、看了几条")
+
     args = parser.parse_args()
     args.config = getattr(args, "config", None)
     args.db = getattr(args, "db", None)
@@ -921,6 +965,9 @@ def main() -> int:
         "check": cmd_check,
         "poll": cmd_poll,
         "dm": cmd_dm,
+        "watch": cmd_watch,
+        "report": cmd_report,
+        "spend": cmd_spend,
         "discover": cmd_discover,
         "dm-dump": cmd_dm_dump,
         "tags": cmd_tags,

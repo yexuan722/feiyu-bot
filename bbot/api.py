@@ -302,9 +302,11 @@ class BiliClient:
     def view(self, bvid: str = "", aid: int = 0) -> dict:
         params = {"bvid": bvid} if bvid else {"aid": aid}
         data = self._request(f"{API}/x/web-interface/view", params=params) or {}
+        pages = data.get("pages") or []
         return {
             "bvid": data.get("bvid", bvid),
             "aid": data.get("aid", aid),
+            "cid": int(data.get("cid") or (pages[0].get("cid") if pages else 0) or 0),
             "title": data.get("title", ""),
             "desc": (data.get("desc") or "")[:800],
             "tname": data.get("tname", ""),
@@ -364,6 +366,70 @@ class BiliClient:
             if message:
                 out.append(message.strip()[:120])
         return out[:ps]
+
+    # ---------------------------------------------------------------- 读：字幕
+
+    def subtitles(self, aid: int, cid: int) -> list[dict]:
+        """拿字幕地址列表。B站 的字幕不是每条视频都有，拿不到就算了。"""
+        if not (aid and cid):
+            return []
+        params = {"aid": aid, "cid": cid}
+        data = None
+        for endpoint in ("/x/player/wbi/v2", "/x/player/v2"):
+            try:
+                data = self._request(
+                    f"{API}{endpoint}",
+                    params=params,
+                    use_wbi=endpoint.endswith("wbi/v2"),
+                    referer=f"https://www.bilibili.com/video/av{aid}",
+                )
+                break
+            except BiliError:
+                continue
+        if not data:
+            return []
+        out = []
+        for sub in (((data.get("subtitle") or {}).get("subtitles")) or []):
+            url = str(sub.get("subtitle_url") or "")
+            if not url:
+                continue
+            if url.startswith("//"):
+                url = "https:" + url
+            out.append({
+                "lan": sub.get("lan", ""),
+                "lan_doc": sub.get("lan_doc", ""),
+                "url": url,
+            })
+        # 中文优先
+        out.sort(key=lambda item: 0 if "zh" in (item["lan"] or "") else 1)
+        return out
+
+    def subtitle_text(self, url: str, max_chars: int = 6000) -> str:
+        """字幕 JSON 拉下来拼成一段纯文本，超长直接截断（省 token）。"""
+        if not url:
+            return ""
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": self.ua,
+                                                       "Referer": "https://www.bilibili.com/"})
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        except (urllib.error.URLError, json.JSONDecodeError, OSError):
+            return ""
+        body = data.get("body") if isinstance(data, dict) else None
+        if not isinstance(body, list):
+            return ""
+        parts = []
+        total = 0
+        for line in body:
+            text = str((line or {}).get("content") or "").strip()
+            if not text:
+                continue
+            parts.append(text)
+            total += len(text)
+            if total >= max_chars:
+                break
+        text = "".join(parts)
+        return text[:max_chars]
 
     # ---------------------------------------------------------------- 读：发现
 

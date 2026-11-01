@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import config as config_mod
-from . import discover, dm, interact, notify
+from . import discover, dm, interact, notify, report, watch
 from .api import BiliClient
 from .logbook import log, tail
 from .store import Store
@@ -87,6 +87,16 @@ class Runtime:
                 "mode": self.cfg.get("discover", {}).get("mode", "daily"),
                 "daily_at": self.cfg.get("discover", {}).get("daily_at", "09:00"),
                 "daily_count": self.cfg.get("discover", {}).get("daily_count", 10),
+            },
+            "budget": {
+                "spent": round(self.store.spend_today(), 4),
+                "daily": float(self.cfg.get("budget", {}).get("daily_cny", 1.0)),
+            },
+            "watch_cfg": {
+                "enabled": bool(self.cfg.get("watch", {}).get("enabled", True)),
+                "per_day": int(self.cfg.get("watch", {}).get("per_day", 3)),
+                "watched": self.store.watched_today(),
+                "replied": self.store.replied_today(),
             },
             "tag_prefs": [
                 {"tag": row["tag"], "weight": round(float(row["weight"]), 2)}
@@ -165,6 +175,21 @@ class Runtime:
             log(f"  · 私信：新 {result['new']} 条，自动回 {result['sent']} 条")
         return result
 
+    def watch_now(self) -> dict:
+        log("· 去 B站 看视频")
+        result = watch.run_once(self.store, self.client, self.cfg)
+        for note in result.get("notes", []):
+            log(f"  · {note}")
+        log(f"  · 看了 {result['watched']} 条，回了 {result['replies']} 条，"
+            f"花 {result['cost']:.3f} 元")
+        watch.mark_done(self.store)
+        return result
+
+    def send_report(self) -> dict:
+        ok, message = report.send(self.store, self.client, self.cfg)
+        log(("  · 鱼报：已发 → " if ok else "  ! 鱼报失败：") + message[:100])
+        return {"ok": ok, "message": message}
+
     def discover(self) -> dict:
         log("· 去首页捞视频")
         result = discover.run_once(self.store, self.client, self.cfg)
@@ -241,7 +266,14 @@ class Worker(threading.Thread):
             if (disc_cfg.get("mode") or "daily") == "daily"
             else f"推荐：每 {int(interval_seconds // 60)} 分钟跑一次"
         )
-        log(f"循环启动：扫消息 {int(poll_seconds)}s · 私信 {int(dm_seconds)}s · {plan}")
+        watch_cfg = cfg.get("watch", {})
+        extra = ""
+        if watch_cfg.get("enabled", True):
+            extra = (f" · 看视频：每天 {watch_cfg.get('per_day', 3)} 条"
+                     f"（{watch_cfg.get('at', '14:00')} 开始）")
+        if cfg.get("report", {}).get("enabled"):
+            extra += f" · 鱼报：每天 {cfg['report'].get('at', '09:05')}"
+        log(f"循环启动：扫消息 {int(poll_seconds)}s · 私信 {int(dm_seconds)}s · {plan}{extra}")
 
         first = True
         while not self._stop.is_set():
@@ -259,6 +291,10 @@ class Worker(threading.Thread):
             elif first or now - self.last_discover >= interval_seconds:
                 self._safe(self.rt.discover, "捞视频")
                 self.last_discover = time.time()
+            if watch.due(self.rt.store, cfg):
+                self._safe(self.rt.watch_now, "看视频")
+            if report.due(self.rt.store, cfg):
+                self._safe(self.rt.send_report, "每日鱼报")
             first = False
             self._stop.wait(5.0)
 

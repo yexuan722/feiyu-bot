@@ -258,13 +258,15 @@ def can_send(store: Store, cfg: dict, ignore_gap: bool = False) -> tuple[bool, s
     max_hour = int(limits.get("max_per_hour", 6))
     max_day = int(limits.get("max_per_day", 30))
     gap = float(limits.get("min_gap_seconds", 60))
-    hour_count = store.sent_since_kind("at", 3600) + store.sent_since_kind("reply", 3600)
-    day_count = store.sent_since_kind("at", 86400) + store.sent_since_kind("reply", 86400)
+    # 看视频后回的评论也算进同一个限额，别让两个链路各刷各的
+    kinds = ("at", "reply", "watch")
+    hour_count = sum(store.sent_since_kind(kind, 3600) for kind in kinds)
+    day_count = sum(store.sent_since_kind(kind, 86400) for kind in kinds)
     if hour_count >= max_hour:
         return False, f"一小时内已发 {max_hour} 条"
     if day_count >= max_day:
         return False, f"一天已发 {max_day} 条"
-    last = max(store.last_sent_at("at"), store.last_sent_at("reply"))
+    last = max(store.last_sent_at(kind) for kind in kinds)
     if not ignore_gap and last and time.time() - last < gap:
         wait = int(gap - (time.time() - last))
         return False, f"还要等 {wait} 秒（最小间隔 {int(gap)}s）"

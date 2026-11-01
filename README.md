@@ -314,6 +314,86 @@ python feiyu_bot.py dm --explain
 
 ---
 
+## 自动看视频 + 回评论
+
+```json
+"watch": {
+  "enabled": true,
+  "per_day": 3,
+  "max_duration_minutes": 30,
+  "read_subtitle": true,
+  "max_subtitle_chars": 6000,
+  "comments_read": 20,
+  "replies_min": 1,
+  "replies_max": 3,
+  "at": "14:00"
+}
+```
+
+每天到点（默认 14:00）跑一轮：
+
+1. 从「今日推荐」里挑，不够补热门；跳过看过的
+2. **超过 30 分钟的不看**（`max_duration_minutes`）
+3. 拉字幕（`/x/player/wbi/v2` → 字幕 JSON），**超过 6000 字直接截断**
+4. 读评论区前 20 条，过滤掉：自己的、太短/太长的、抽奖广告、敏感词、已经回过的
+5. **随机挑 1～3 条**生成回复，带一个颜文字
+6. 走和 @ 回复同一条链路发送（`root=parent=评论rpid`，所以是回复到那条评论下）
+
+拿不到字幕也照跑，只是少了细节；字幕是一条视频里最贵的输入，所以必须截断。
+
+```powershell
+python feiyu_bot.py watch --dry-run   # 演练：生成但不发、不计次数
+python feiyu_bot.py watch             # 立刻真跑一轮
+python feiyu_bot.py spend             # 今天花了多少 / 看了几条
+```
+
+### 钱的上限：每天 1 元
+
+```json
+"budget": { "daily_cny": 1.0, "price_in_per_m": 2.0, "price_out_per_m": 8.0 }
+```
+
+每次模型调用都会读接口返回的 `usage`，按 token 折算成钱记进当天的账；**花到上限就停手**。
+面板和 `spend` 都能看到实时余额。
+
+实测一轮 3 条视频 + 7 条回复 ≈ **0.03 元**。1 元/天上限几乎用不完，真正的约束是「每天 3 条」。
+
+> 价格按 `deepseek-flash` 高峰价填的（输入 2 元/百万、输出 8 元/百万）。换模型记得改这两个数。
+
+---
+
+## 每日鱼报
+
+```json
+"report": { "enabled": true, "to_uid": "你大号的UID", "at": "09:05" }
+```
+
+每天早上把**昨天**的总结私信给你大号：
+
+```
+🐟 鱼报 · 2026-11-01
+
+看了 3 条视频（字幕一共 4894 字）：
+1. 《做了一个错误的决定：信了贵州辣卤不辣！》 2:38 · 回 1 条
+2. 《班长的心脏有多大？卡壳处理真是这样吗？》 11:41 · 回 3 条
+3. 《动物声卡驱动异常》 2:06 · 回 3 条
+
+回了 7 条评论：
+· 「这辣卤看着真不辣」→「本鱼也中招过 (｡•́︿•̀｡) 贵州辣是真的会骗人」
+
+昨天花了 0.031 元（每日上限 1.00 元）
+今天的推荐已经备好了，记得去看看哦 (๑•̀ㅂ•́)و✧
+```
+
+`to_uid` 最好填**和你互关的号**，不然会撞上 `21047`（没互关只能发 1 条）。
+
+```powershell
+python feiyu_bot.py report --dry-run              # 预览
+python feiyu_bot.py report --day 2026-11-01       # 指定某天
+```
+
+---
+
 ## 两种模式
 
 ```json
@@ -378,6 +458,15 @@ python feiyu_bot.py mode               # 看现在是什么模式
 | `interests` | 见示例 | 喂给模型的口味描述，越具体越准 |
 | `notify.webhook_enabled` + `webhook_url` + `webhook_type` | 关 | 推送到手机 |
 | `notify.dm_enabled` + `dm_to_uid` | 关 | 小号私信**推送推荐**给你（和上面的自动回复是两码事） |
+| `budget.daily_cny` | `1.0` | 每天模型花费上限（元），花完停手 |
+| `budget.price_in_per_m` / `price_out_per_m` | 2 / 8 | 单价（元/百万 token），按你的模型改 |
+| `watch.enabled` | `true` | 自动看视频开关 |
+| `watch.per_day` | `3` | 每天最多看几条 |
+| `watch.max_duration_minutes` | `30` | 超过这个时长不看 |
+| `watch.max_subtitle_chars` | `6000` | 字幕截断长度，直接决定 token |
+| `watch.replies_min` / `replies_max` | 1 / 3 | 每条视频随机回几条评论 |
+| `watch.at` | `14:00` | 每天几点开始看 |
+| `report.enabled` + `to_uid` + `at` | 开 / 空 / 09:05 | 每日鱼报私信给谁、几点发 |
 | `server.port` | 8765 | 换个端口防冲突 |
 
 环境变量也能覆盖：`FEIYU_SESSDATA` / `FEIYU_BILI_JCT` / `FEIYU_BUID3` / `FEIYU_UID` / `FEIYU_API_KEY` / `FEIYU_BASE_URL` / `FEIYU_MODEL` / `FEIYU_AUTO_SEND` / `FEIYU_PORT`。临时测试可以这样，长期还是写 `config.json`。
@@ -451,6 +540,9 @@ python feiyu_bot.py uninstall   # 卸掉自启
 python feiyu_bot.py check       # 体检
 python feiyu_bot.py poll        # 手动扫 @ / 回复
 python feiyu_bot.py dm          # 手动扫私信
+python feiyu_bot.py watch       # 看视频 + 回评论（--dry-run 演练）
+python feiyu_bot.py report      # 鱼报私信给大号（--dry-run 预览）
+python feiyu_bot.py spend       # 今天花了多少 / 看了几条
 python feiyu_bot.py discover    # 手动跑一轮推荐
 python feiyu_bot.py list        # 看队列
 python feiyu_bot.py tags        # 看口味权重（--reset 清零，--fix 补抓 tag）
@@ -472,6 +564,8 @@ feiyu-bot/
 │   ├── wbi.py            # WBI 签名
 │   ├── interact.py       # @ 消息 → 回复（含回复位置定位）
 │   ├── dm.py             # 私信自动回复
+│   ├── watch.py          # 看视频 + 读评论 + 随机回复
+│   ├── report.py         # 每日鱼报（私信给大号）
 │   ├── discover.py       # 每日推荐、打分、tag 加权
 │   ├── notify.py         # webhook / 私信
 │   ├── store.py          # SQLite 队列与去重
