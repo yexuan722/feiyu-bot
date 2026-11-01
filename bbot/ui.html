@@ -343,10 +343,16 @@ function renderPills(st) {
   const netLabel = net.ok
     ? "网络正常"
     : (netAge < 0 ? "还没连上 B站" : `连不上 B站 ${Math.floor(netAge / 60)} 分钟`);
+  const budget = st.budget || {};
+  const watchCfg = st.watch_cfg || {};
+  const walletLabel = `今日 ¥${(budget.spent ?? 0).toFixed(3)} / ${(budget.daily ?? 1).toFixed(2)}`
+    + (watchCfg.enabled ? ` · 看过 ${watchCfg.watched ?? 0}/${watchCfg.per_day ?? 3}` : "");
+  const walletDot = (budget.spent ?? 0) >= (budget.daily ?? 1) * 0.9 ? "warn" : "on";
   $("pills").innerHTML = [
     pill(cookieDot, cookieLabel),
     pill(net.ok ? "on" : "off", netLabel),
     pill(s.model_ready ? "on" : "warn", s.model_ready ? esc(s.model) : "模型没配"),
+    pill(walletDot, walletLabel),
     `<button class="pill pillbtn" id="modePill" data-auto="${s.auto_send ? 1 : 0}"
         title="点一下切换：半自动 ⇄ 全自动"><i class="dot ${s.auto_send ? "warn" : "on"}"></i>${mode} ⇄</button>`,
     `<button class="pill pillbtn" id="dmPill" data-dm="${dm.auto_reply ? 1 : 0}"
