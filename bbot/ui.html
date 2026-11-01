@@ -338,8 +338,14 @@ function renderPills(st) {
     : (s.uid ? "已登录 · UID " + s.uid : "Cookie 已填")
       + (typeof days === "number" ? ` · 剩 ${days} 天` : "");
   const cookieDot = !s.cookie_ready ? "off" : (typeof days === "number" && days < 14 ? "warn" : "on");
+  const net = st.net || {};
+  const netAge = typeof net.bili_age === "number" ? net.bili_age : -1;
+  const netLabel = net.ok
+    ? "网络正常"
+    : (netAge < 0 ? "还没连上 B站" : `连不上 B站 ${Math.floor(netAge / 60)} 分钟`);
   $("pills").innerHTML = [
     pill(cookieDot, cookieLabel),
+    pill(net.ok ? "on" : "off", netLabel),
     pill(s.model_ready ? "on" : "warn", s.model_ready ? esc(s.model) : "模型没配"),
     `<button class="pill pillbtn" id="modePill" data-auto="${s.auto_send ? 1 : 0}"
         title="点一下切换：半自动 ⇄ 全自动"><i class="dot ${s.auto_send ? "warn" : "on"}"></i>${mode} ⇄</button>`,

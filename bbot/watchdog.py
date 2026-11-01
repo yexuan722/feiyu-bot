@@ -23,6 +23,7 @@ DATA = ROOT / "data"
 LOG_DIR = DATA / "logs"
 PID_FILE = DATA / "watchdog.pid"
 STOP_FLAG = DATA / "stop.flag"
+RESTART_STAMP = DATA / "last_net_restart.txt"
 
 DETACHED = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
 
@@ -115,12 +116,49 @@ def bot_pids() -> list[int]:
         return []
 
 
-def api_ok(port: int) -> bool:
+def health(port: int) -> dict | None:
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=6) as resp:
-            return resp.status == 200
-    except (urllib.error.URLError, OSError):
+            if resp.status != 200:
+                return None
+            return json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, OSError, json.JSONDecodeError):
+        return None
+
+
+def api_ok(port: int) -> bool:
+    return health(port) is not None
+
+
+def net_ok() -> bool:
+    """看门狗自己也连一下 B站，确认「是网的问题」还是「是那个进程的问题」。"""
+    try:
+        with socket.create_connection(("api.bilibili.com", 443), timeout=6):
+            return True
+    except OSError:
         return False
+
+
+def _throttled(seconds: int) -> bool:
+    """重启节流：别十分钟里反复重启。"""
+    try:
+        last = float(RESTART_STAMP.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        last = 0.0
+    if time.time() - last < seconds:
+        return True
+    try:
+        RESTART_STAMP.write_text(str(int(time.time())), encoding="utf-8")
+    except OSError:
+        pass
+    return False
+
+
+def kill_bot() -> int:
+    pids = bot_pids()
+    for pid in pids:
+        subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
+    return len(pids)
 
 
 def port_open(port: int) -> bool:
@@ -151,8 +189,17 @@ def start_bot() -> bool:
 def check_once(port: int) -> str:
     if STOP_FLAG.exists():
         return "paused"
-    if api_ok(port):
+
+    info = health(port)
+    if info is not None:
+        # 面板活着，但可能「进程卡在坏网络状态」——之前踩过：
+        # 半夜睡眠醒来、WiFi 还没连上就被拉起来，之后 DNS 一直失败，
+        # 进程本身是活的，看门狗却以为一切正常。
+        age = int(info.get("bili_age", -1))
+        if age == -1 or age >= 900:
+            return "net_stale"
         return "ok"
+
     pids = bot_pids()
     if pids:
         return f"hung:{pids[0]}"
@@ -173,10 +220,31 @@ def run(interval: int = 180) -> int:
     if not _take_lock():
         return 0
     log(f"看门狗上线：每 {interval} 秒检查一次，端口 {port}")
+    stale_rounds = 0
     try:
         while True:
             result = check_once(port)
-            if result == "started":
+
+            if result == "ok":
+                stale_rounds = 0
+            elif result == "net_stale":
+                stale_rounds += 1
+                # 连续两轮（约 6 分钟）碰不到 B站才算数，避开刚启动时的空窗
+                if stale_rounds >= 2:
+                    if not net_ok():
+                        log("连不上 B站，但看门狗自己也连不上，属于网络问题，不动手")
+                    elif _throttled(900):
+                        log("进程可能卡在坏网络状态，但 15 分钟内重启过，先等着")
+                    else:
+                        log("面板正常却连不上 B站，八成是进程卡死了，重启 bot")
+                        killed = kill_bot()
+                        time.sleep(2)
+                        log(f"已结束 {killed} 个旧进程，重新拉起")
+                        start_bot()
+                        time.sleep(20)
+                        log("复查：" + ("正常" if api_ok(port) else "还是没起来"))
+                        stale_rounds = 0
+            elif result == "started":
                 log("已重新拉起，等 20 秒再看")
                 time.sleep(20)
                 log("复查：" + ("正常" if api_ok(port) else "还是没起来"))
@@ -186,6 +254,7 @@ def run(interval: int = 180) -> int:
                 log(f"端口 {port} 被别的程序占着，不动手")
             elif result == "start_failed":
                 log("拉起失败，等下一轮")
+
             time.sleep(interval)
     except KeyboardInterrupt:
         log("看门狗收到 Ctrl+C，退出")

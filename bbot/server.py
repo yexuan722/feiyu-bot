@@ -69,8 +69,14 @@ class Runtime:
 
     def state(self) -> dict:
         daily_count = int(self.cfg.get("discover", {}).get("daily_count", 10))
+        bili_age = int(time.time() - self.client.last_ok) if self.client.last_ok else -1
         return {
             "status": config_mod.status(self.cfg),
+            "net": {
+                "bili_age": bili_age,
+                # 5 分钟没成功访问过 B站 就算「断网 / 解析异常」
+                "ok": 0 <= bili_age < 300,
+            },
             "stats": self.store.stats(),
             "limits": self.cfg.get("limits", {}),
             "dm": {
@@ -297,7 +303,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/state":
             self._json(self.runtime.state())
         elif path == "/api/health":
-            self._json({"ok": True})
+            client = self.runtime.client
+            age = int(time.time() - client.last_ok) if client.last_ok else -1
+            self._json({"ok": True, "bili_age": age})
         else:
             self._json({"ok": False, "message": "没有这个页面"}, 404)
 

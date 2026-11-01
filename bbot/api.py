@@ -86,6 +86,8 @@ class BiliClient:
         self._wbi_keys: tuple[str, str] | None = None
         self._wbi_at = 0.0
         self._me: dict | None = None
+        # 最近一次成功拿到 B站 响应的时刻，用来判断「进程活着但网断了」
+        self.last_ok = 0.0
 
     # ---------------------------------------------------------------- 底层
 
@@ -151,14 +153,24 @@ class BiliClient:
         else:
             req = urllib.request.Request(full, headers=self._headers(referer), method="GET")
 
-        try:
-            with urllib.request.urlopen(req, timeout=timeout or self.timeout) as resp:
-                raw = resp.read().decode("utf-8", errors="replace")
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")[:300]
-            raise BiliError(exc.code, f"HTTP {exc.code} {detail}", url) from exc
-        except urllib.error.URLError as exc:
-            raise BiliError(-1, f"网络不通：{exc.reason}", url) from exc
+        # 网络类错误重试两次：机器刚从睡眠醒来、WiFi 还在连的时候，
+        # 第一次 getaddrinfo 经常直接失败，但一两秒后就好了。
+        raw = ""
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(req, timeout=timeout or self.timeout) as resp:
+                    raw = resp.read().decode("utf-8", errors="replace")
+                break
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode("utf-8", errors="replace")[:300]
+                raise BiliError(exc.code, f"HTTP {exc.code} {detail}", url) from exc
+            except urllib.error.URLError as exc:
+                if attempt < 2:
+                    time.sleep(1.0 + attempt)
+                    continue
+                raise BiliError(-1, f"网络不通：{exc.reason}", url) from exc
+
+        self.last_ok = time.time()
 
         try:
             payload = json.loads(raw)
