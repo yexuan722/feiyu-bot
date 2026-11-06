@@ -198,6 +198,53 @@ class Runtime:
             log(f"  · 通知 {line}")
         return result
 
+    def flush_pending(self, limit: int = 3, dry_run: bool = False) -> dict:
+        """把排队中的草稿按配速慢慢发出去。
+
+        自动模式下，一轮生成可能有 7～9 条，但限速是 6 条/小时、间隔 60 秒，
+        发不完的直接发会全部报「限速」。所以先入队，由这里每轮补发几条，
+        超过 max_age_minutes 的就不追了（隔天再回一条老评论很怪），留给人处理。
+        """
+        result = {"sent": 0, "failed": 0, "left": 0, "skipped": 0, "notes": []}
+        flush_cfg = self.cfg.get("flush", {})
+        max_age = float(flush_cfg.get("max_age_minutes", 120)) * 60
+        now = time.time()
+
+        rows = [
+            d for d in self.store.list_drafts("pending", 200)
+            if (d.get("kind") or "") in ("at", "reply", "watch")
+        ]
+        rows.sort(key=lambda d: d.get("created") or 0)
+        fresh = [d for d in rows if now - (d.get("created") or 0) <= max_age]
+        result["left"] = len(rows)
+        result["skipped"] = len(rows) - len(fresh)
+
+        for draft in fresh:
+            if result["sent"] >= limit:
+                break
+            if interact.is_risky(draft.get("body") or ""):
+                result["skipped"] += 1
+                continue
+            ok, why = interact.can_send(self.store, self.cfg)
+            if not ok:
+                result["notes"].append(f"停手：{why}")
+                break
+            if dry_run:
+                result["notes"].append(f"[演练] #{draft['id']} {draft['trigger_name']}：{(draft['body'] or '')[:24]}")
+                result["sent"] += 1
+                continue
+            sent_ok, message = interact.deliver(self.store, self.client, self.cfg, draft)
+            if sent_ok:
+                result["sent"] += 1
+            else:
+                result["failed"] += 1
+                result["notes"].append(f"#{draft['id']} 失败：{message[:40]}")
+                break
+
+        if result["sent"] and not dry_run:
+            log(f"  · 补发 {result['sent']} 条（队列剩 {result['left'] - result['sent']}）")
+        return result
+
     def bump_tag(self, tag: str, delta: float) -> dict:
         weight = self.store.bump_tag(tag, delta)
         log(f"  · tag「{tag}」权重 {weight:+.1f}")
@@ -281,6 +328,13 @@ class Worker(threading.Thread):
             if first or now - self.last_poll >= poll_seconds:
                 self._safe(self.rt.poll, "扫消息")
                 self.last_poll = time.time()
+                if cfg.get("mode", {}).get("auto_send") and cfg.get("flush", {}).get("enabled", True):
+                    self._safe(
+                        lambda: self.rt.flush_pending(
+                            int(cfg.get("flush", {}).get("per_round", 3))
+                        ),
+                        "补发队列",
+                    )
             if dm_cfg.get("enabled", True) and (first or now - self.last_dm >= dm_seconds):
                 self._safe(self.rt.poll_dm, "扫私信")
                 self.last_dm = time.time()

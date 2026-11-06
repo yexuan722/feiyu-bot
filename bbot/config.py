@@ -107,6 +107,12 @@ DEFAULTS: dict = {
         "webhook_enabled": False,
     },
     "server": {"host": "127.0.0.1", "port": 8765},
+    "flush": {
+        # 自动模式下，发不完的草稿排队，由看门狗每轮补发几条
+        "enabled": True,
+        "max_age_minutes": 120,
+        "per_round": 3,
+    },
     "budget": {
         # 每天最多花多少（元）。按接口返回的 token 用量累加，花完就停手。
         "daily_cny": 1.0,

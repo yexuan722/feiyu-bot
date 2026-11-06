@@ -670,6 +670,41 @@ def cmd_spend(args) -> int:
     return 0
 
 
+def cmd_flush(args) -> int:
+    """手动补发一批排队中的草稿（限速照样生效）。"""
+    cfg, store, client = build(args)
+    runtime = Runtime(cfg, store, client, args.config)
+    result = runtime.flush_pending(limit=args.limit, dry_run=args.dry_run)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_prune(args) -> int:
+    """把放了很久的待发草稿标记为跳过（只改状态，不删数据）。"""
+    cfg, store, client = build(args)
+    cutoff = time.time() - args.days * 86400
+    rows = [
+        d for d in store.list_drafts("pending", 500)
+        if (d.get("created") or 0) < cutoff
+    ]
+    if not rows:
+        print(f"没有超过 {args.days} 天的待发草稿")
+        return 0
+    print(f"超过 {args.days} 天的待发草稿：{len(rows)} 条")
+    for draft in rows[:10]:
+        age = int((time.time() - (draft.get("created") or 0)) / 86400)
+        print(f"  #{draft['id']:<3} {draft['kind']:<6} {age} 天前  {(draft.get('body') or '')[:24]}")
+    if len(rows) > 10:
+        print(f"  ……还有 {len(rows) - 10} 条")
+    if not args.yes:
+        print("\n只是预览。加 --yes 才会真的标成跳过（状态改成 skipped，数据还在库里）")
+        return 1
+    for draft in rows:
+        store.update_draft(draft["id"], status="skipped", error=f"放超过 {args.days} 天，自动跳过")
+    print(f"✓ 已跳过 {len(rows)} 条")
+    return 0
+
+
 def cmd_list(args) -> int:
     cfg, store, client = build(args)
     rows = store.list_drafts(args.status, 50)
@@ -933,6 +968,14 @@ def main() -> int:
 
     sub.add_parser("spend", parents=[GLOBAL], help="看今天花了多少、看了几条")
 
+    flush_parser = sub.add_parser("flush", parents=[GLOBAL], help="补发排队中的草稿")
+    flush_parser.add_argument("--limit", type=int, default=3, help="本轮最多发几条")
+    flush_parser.add_argument("--dry-run", action="store_true", help="只列出来，不发")
+
+    prune_parser = sub.add_parser("prune", parents=[GLOBAL], help="跳过放了很久的草稿")
+    prune_parser.add_argument("--days", type=float, default=2, help="超过几天算旧（默认 2）")
+    prune_parser.add_argument("--yes", action="store_true", help="确认真的跳过")
+
     args = parser.parse_args()
     args.config = getattr(args, "config", None)
     args.db = getattr(args, "db", None)
@@ -968,6 +1011,8 @@ def main() -> int:
         "watch": cmd_watch,
         "report": cmd_report,
         "spend": cmd_spend,
+        "flush": cmd_flush,
+        "prune": cmd_prune,
         "discover": cmd_discover,
         "dm-dump": cmd_dm_dump,
         "tags": cmd_tags,

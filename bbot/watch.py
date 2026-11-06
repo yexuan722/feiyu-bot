@@ -132,7 +132,7 @@ def watch_one(store: Store, client: BiliClient, cfg: dict, video: dict,
               my_uid: int, dry_run: bool = False) -> dict:
     watch_cfg = cfg.get("watch", {})
     stats = {"bvid": video.get("bvid", ""), "sub_chars": 0, "comments": 0,
-             "replies": 0, "cost": 0.0, "notes": []}
+             "replies": 0, "queued": 0, "cost": 0.0, "notes": []}
     spend_before = store.spend_today()
 
     info = video
@@ -185,8 +185,8 @@ def watch_one(store: Store, client: BiliClient, cfg: dict, video: dict,
         body = llm.clean_line(raw)[:MAX_COMMENT_CHARS]
         if not body:
             continue
-        stats["replies"] += 1
         if dry_run:
+            stats["replies"] += 1
             stats["notes"].append(f"[演练] 回 {comment['uname']}：{body}")
             continue
 
@@ -209,15 +209,27 @@ def watch_one(store: Store, client: BiliClient, cfg: dict, video: dict,
             note="回复到这条评论下",
         )
         if draft_id is None:
-            stats["replies"] -= 1
+            continue
+
+        if interact.is_risky(body):
+            # 生成的回复里带了敏感词，别自动发，留给人看
+            store.update_draft(draft_id, error="内容可能敏感，等人工确认")
+            stats["queued"] += 1
+            stats["notes"].append("有敏感词，留给人看")
             continue
 
         if cfg.get("mode", {}).get("auto_send"):
             ok, message = interact.deliver(store, client, cfg, store.get_draft(draft_id) or {})
-            if not ok:
-                stats["notes"].append(f"发送失败：{message[:50]}")
-                continue
-        store.mark_replied(comment["rpid"])
+            if ok:
+                stats["replies"] += 1
+                store.mark_replied(comment["rpid"])
+            else:
+                # 没发出去就进「排队」，等看门狗按配速慢慢发
+                stats["queued"] += 1
+                stats["notes"].append(f"进队列：{message[:50]}")
+        else:
+            stats["queued"] += 1
+            store.mark_replied(comment["rpid"])
 
     stats["cost"] = round(store.spend_today() - spend_before, 6)
     if not dry_run:
@@ -257,7 +269,7 @@ def mark_done(store: Store) -> None:
 
 def run_once(store: Store, client: BiliClient, cfg: dict, dry_run: bool = False) -> dict:
     watch_cfg = cfg.get("watch", {})
-    result = {"watched": 0, "replies": 0, "cost": 0.0, "notes": []}
+    result = {"watched": 0, "replies": 0, "queued": 0, "cost": 0.0, "notes": []}
 
     if not watch_cfg.get("enabled", True):
         return result
@@ -290,8 +302,12 @@ def run_once(store: Store, client: BiliClient, cfg: dict, dry_run: bool = False)
         stats = watch_one(store, client, cfg, video, my_uid, dry_run=dry_run)
         result["watched"] += 1
         result["replies"] += stats["replies"]
+        result["queued"] += stats["queued"]
         result["cost"] += stats["cost"]
-        detail = f"字幕 {stats['sub_chars']} 字 / 评论 {stats['comments']} 条 / 回 {stats['replies']} 条"
+        detail = (
+            f"字幕 {stats['sub_chars']} 字 / 评论 {stats['comments']} 条 / "
+            f"发出 {stats['replies']} 条 / 排队 {stats['queued']} 条"
+        )
         log(f"    {detail}")
         for note in stats["notes"]:
             log(f"    · {note}")

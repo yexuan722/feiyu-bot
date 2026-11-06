@@ -293,6 +293,8 @@ def deliver(store: Store, client: BiliClient, cfg: dict, draft: dict,
 
     ok, why = can_send(store, cfg, ignore_gap=ignore_gap)
     if not ok:
+        # 限速不算失败：留在队列里，等配额恢复再发（看门狗会定时冲刷）
+        store.update_draft(draft_id, error=f"排队中：{why}")
         return False, f"限速：{why}"
 
     root = int(draft.get("root") or 0)
