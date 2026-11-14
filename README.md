@@ -314,6 +314,32 @@ python feiyu_bot.py dm --explain
 
 ---
 
+## 只看 AI 区
+
+推荐和看视频都只捞 **AI / 编程 / 工具**类内容。B站 **没有能直取的「人工智能」分区**
+（热门里只给到 科学科普 / 数码 这种大区），所以靠三路来源 + 关键词判定：
+
+1. **搜索**：`deepseek` / `大模型` / `AI编程` / `智能体` / `agent` / `harness` / `AI工具`，
+   每个词拉 20 条，`order=totalrank`（综合排序）。
+   **别用 `pubdate`**——最新发布的搜出来全是玩梗视频。
+2. **科技排行榜**：`ranking/v2?rid=188`，时好时坏（风控会回 `-352`），失败就跳过。
+3. **热门 + 首页推荐流**：过一遍关键词，不相关的直接丢掉。
+
+判定在 `bbot/ai_filter.py`：中文子串匹配，英文**按词边界**匹配——不然 `ai` 会把
+`chair`、`detail`、`train` 全命中。实测一轮 80 条候选能丢掉 150 多条不相关的。
+
+```json
+"ai": {
+  "search_keywords": ["deepseek", "大模型", "AI编程", "智能体", "agent", "harness", "AI工具"],
+  "extra_keywords": [],
+  "exclude_keywords": ["抽奖", "带货", "返现", "优惠券"],
+  "candidate_cap": 80
+}
+```
+
+打分口径也收紧了：鬼畜、整活、带节奏、新闻复读的，**就算标题里带 AI 也只给 3 分以下**
+（写在 `discover.py` 的 SYSTEM 提示里）。
+
 ## 自动看视频 + 回评论
 
 ```json
@@ -332,17 +358,19 @@ python feiyu_bot.py dm --explain
 
 每天到点（默认 14:00）跑一轮：
 
-1. 从「今日推荐」里挑，不够补热门；跳过看过的
+1. 从「今日推荐」里挑，不够就现拉一轮 AI 候选（搜索 + 科技排行 + 热门）；跳过看过的
 2. **超过 30 分钟的不看**（`max_duration_minutes`）
 3. 拉字幕（`/x/player/wbi/v2` → 字幕 JSON），**超过 6000 字直接截断**
-4. 读评论区前 20 条，过滤掉：自己的、太短/太长的、抽奖广告、敏感词、已经回过的
-5. **随机挑 1～3 条**生成回复，带一个颜文字
-6. 走和 @ 回复同一条链路发送（`root=parent=评论rpid`，所以是回复到那条评论下）
+4. **判断这条值不值得推给饲养员**：把标题/简介/字幕喂给模型，问「对用 DSH、写代码、搭 agent 有没有实际用处」，
+   答"有"就私信一条带链接和理由的推荐（`watch.push_useful`，同一个视频只推一次）
+5. 读评论区前 20 条，过滤掉：自己的、太短/太长的、抽奖广告、敏感词、已经回过的
+6. **随机挑 1～3 条**生成回复，带一个颜文字
+7. 走和 @ 回复同一条链路发送（`root=parent=评论rpid`，所以是回复到那条评论下）
 
 拿不到字幕也照跑，只是少了细节；字幕是一条视频里最贵的输入，所以必须截断。
 
 ```powershell
-python feiyu_bot.py watch --dry-run   # 演练：生成但不发、不计次数
+python feiyu_bot.py watch --dry-run   # 演练：生成但不发、不计次数、不推私信
 python feiyu_bot.py watch             # 立刻真跑一轮
 python feiyu_bot.py spend             # 今天花了多少 / 看了几条
 ```
@@ -393,6 +421,26 @@ python feiyu_bot.py prune --days 2 --yes  # 真跳过（只改状态，不删数
 
 
 ---
+
+## GitHub 本月 AI 热榜
+
+驾驶舱左栏那块，每天自动刷一次，也能手动：
+
+```powershell
+python feiyu_bot.py github --force   # 忽略缓存重拉
+```
+
+```json
+"github": { "enabled": true, "window_days": 30, "top": 10, "refresh_hours": 24,
+            "queries": ["ai", "llm", "agent", "mcp", "deepseek"] }
+```
+
+**口径说明（重要）**：GitHub 搜索 API **拿不到「这段时间新增了多少 star」**，只有仓库总 star。
+所以这里的「本月最多 star」= **近 30 天内创建 + 按总 star 排序**。
+老仓库这个月涨了多少，查不到；要真实增量得去爬 trending 页面，不稳，没做。
+
+匿名调限速 10 次/分钟，5 条查询够用；想更稳就设环境变量 `GITHUB_TOKEN`。
+拉到的结果存 `meta` 表，24 小时内不重复请求；日报里会带上前三名。
 
 ## 每日鱼报
 

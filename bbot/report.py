@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from datetime import datetime, timedelta
 
@@ -55,6 +56,22 @@ def build(store: Store, cfg: dict, day: str | None = None) -> str:
             lines.append(f"· 「{quote}」→「{body}」")
         if len(replies) > 6:
             lines.append(f"· ……还有 {len(replies) - 6} 条")
+
+    gh_raw = store.get_meta("github_top", "")
+    if gh_raw:
+        try:
+            gh_items = json.loads(gh_raw)[:3]
+        except json.JSONDecodeError:
+            gh_items = []
+        if gh_items:
+            lines.append("")
+            lines.append("GitHub 本月 AI 热榜（前三）：")
+            for index, repo in enumerate(gh_items, 1):
+                desc = (repo.get("desc") or "")[:24]
+                lines.append(
+                    f"{index}. {repo.get('name', '')} ★{repo.get('stars', 0)}"
+                    + (f" — {desc}" if desc else "")
+                )
 
     lines.append("")
     lines.append(f"昨天花了 {spend:.3f} 元（每日上限 {cfg.get('budget', {}).get('daily_cny', 1.0):.2f} 元）")

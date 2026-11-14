@@ -233,7 +233,9 @@ def watch_one(store: Store, client: BiliClient, cfg: dict, video: dict,
             stats["notes"].append(f"判断失败：{str(exc)[:40]}")
         if verdict and verdict.get("useful"):
             reason = str(verdict.get("reason") or "")[:40]
-            if push_useful(store, client, cfg, info, reason):
+            if dry_run:
+                stats["notes"].append(f"[演练] 值得推给你：{reason}")
+            elif push_useful(store, client, cfg, info, reason):
                 stats["notes"].append(f"推给你了：{reason}")
             else:
                 stats["notes"].append(f"值得推，但没发出去：{reason}")
