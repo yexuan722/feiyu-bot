@@ -88,14 +88,35 @@ DEFAULTS: dict = {
         "randomness": 1.2,
         "tag_fetch_limit": 30,
     },
+    "ai": {
+        # 搜索用的关键词（B站 没有能直取的「人工智能」分区，只能靠这个词表）
+        "search_keywords": ["deepseek", "大模型", "AI编程", "智能体", "agent", "harness", "AI工具"],
+        "search_per_day": 6,
+        "search_size": 20,
+        # totalrank 综合 / pubdate 最新 / click 最多播放
+        "search_order": "totalrank",
+        "ranking_rid": 188,
+        "with_popular": True,
+        "candidate_cap": 80,
+        # 关键词表：命中任意一个就算 AI 相关；额外关键词/屏蔽词走这两个
+        "extra_keywords": [],
+        "exclude_keywords": ["抽奖", "带货", "返现", "优惠券"],
+    },
+    "github": {
+        "enabled": True,
+        # 近 N 天内创建、按总 star 排序（GitHub 拿不到「本周新增 star」）
+        "window_days": 30,
+        "top": 10,
+        "refresh_hours": 24,
+        "queries": ["ai", "llm", "agent", "mcp", "deepseek"],
+    },
     "interests": [
-        "游戏实况",
-        "独立游戏",
-        "硬核科普",
-        "美食",
-        "鬼畜",
-        "编程/技术",
-        "动画杂谈",
+        "AI 工具",
+        "大模型",
+        "DeepSeek",
+        "智能体 / Agent",
+        "编程与开发",
+        "AI 教程",
     ],
     "notify": {
         "webhook_url": "",
@@ -130,6 +151,8 @@ DEFAULTS: dict = {
         "replies_max": 3,
         "at": "14:00",
         "skip_keywords": ["抽奖", "广告", "代练", "私信我"],
+        # 看完让模型判断「对 DSH/写代码有没有用」，有用就私信给大号
+        "push_useful": True,
     },
     "report": {
         "enabled": True,

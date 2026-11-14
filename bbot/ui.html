@@ -169,6 +169,29 @@
 
   /* ---------- feed ---------- */
   .feed { gap: 10px; }
+  .hidden-gap { display: none; }
+  /* GitHub 热榜 */
+  .gh-list { display: grid; gap: 8px; }
+  .ghcard {
+    display: grid; grid-template-columns: 26px 1fr auto; gap: 10px; align-items: center;
+    padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px;
+    background: var(--card); text-decoration: none; color: inherit; transition: .16s;
+  }
+  .ghcard:hover { border-color: #cfe0fb; transform: translateY(-1px); box-shadow: var(--shadow); }
+  .ghrank { font-size: 12px; font-weight: 700; color: var(--blue-deep); text-align: center; }
+  .ghmain { min-width: 0; }
+  .ghname { display: block; font-size: 13px; font-weight: 600; color: var(--ink);
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ghdesc { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px;
+            display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+            overflow: hidden; }
+  .ghmeta { display: flex; gap: 8px; font-size: 11px; color: var(--faint); margin-top: 3px; }
+  .ghstar { font-size: 12px; font-weight: 700; color: #b45309; white-space: nowrap; }
+  .mini-btn {
+    margin-left: 8px; width: 24px; height: 24px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--card); color: var(--muted); font-size: 13px;
+  }
+  .mini-btn:hover { border-color: #cfe0fb; color: var(--blue-deep); }
   .fcard {
     display: grid; grid-template-columns: 34px 1fr auto; gap: 10px; align-items: start;
     background: var(--card); border: 1px solid var(--line); border-radius: 14px;
@@ -273,6 +296,12 @@
     </div>
     <div class="cards" id="drafts"></div>
     <div id="failedWrap"></div>
+    <div class="col-head" style="margin-top:22px">
+      <h2>GitHub AI 热榜</h2>
+      <span class="hint" id="ghHint">近 30 天新建 · 按 star 排</span>
+      <button class="mini-btn" id="ghRefresh" type="button" title="重新拉一次">↻</button>
+    </div>
+    <div class="gh-list" id="ghList"></div>
   </section>
 
   <section class="col">
@@ -456,6 +485,32 @@ function renderFeed(st) {
          <small>点「捞视频」，本鱼去首页摸一圈。</small></div>`;
 }
 
+function renderGithub(st) {
+  const gh = st.github || { items: [] };
+  const hint = $("ghHint");
+  if (hint) {
+    hint.textContent = gh.items.length
+      ? `近 ${gh.window_days || 30} 天新建 · 按 star 排` + (gh.age ? ` · ${gh.age}更新` : "")
+      : "近 30 天新建 · 按 star 排";
+  }
+  const list = gh.items || [];
+  $("ghList").innerHTML = list.length
+    ? list.map((r, i) => `
+      <a class="ghcard" href="${esc(r.url)}" target="_blank" rel="noreferrer">
+        <span class="ghrank">${i + 1}</span>
+        <span class="ghmain">
+          <span class="ghname">${esc(r.name)}</span>
+          <span class="ghdesc">${esc(r.desc || "（没写简介）")}</span>
+          <span class="ghmeta">
+            ${r.lang ? `<span>${esc(r.lang)}</span>` : ""}
+            <span>${esc((r.created || "").slice(5))}</span>
+          </span>
+        </span>
+        <span class="ghstar">★ ${fmtNum(r.stars)}</span>
+      </a>`).join("")
+    : `<div class="empty-hint">还没拉到数据。点右上角 ↻ 试一次。</div>`;
+}
+
 function renderPrefs(st) {
   const prefs = st.tag_prefs || [];
   const html = prefs.length
@@ -491,6 +546,7 @@ function render() {
   renderPills(st);
   renderDrafts(st);
   renderFeed(st);
+  renderGithub(st);
   renderPrefs(st);
   renderLogs(st);
 }
@@ -629,6 +685,7 @@ $("btnRefresh").onclick = () => { refresh(); toast("已刷新"); };
 $("btnPoll").onclick = (e) => action("/api/poll", e.target, "扫扫扫…");
 $("btnDm").onclick = (e) => action("/api/dm", e.target, "翻私信…");
 $("btnDiscover").onclick = (e) => action("/api/discover", e.target, "捞捞捞…");
+$("ghRefresh").onclick = (e) => action("/api/github", e.target, "拉榜单…");
 
 // 右键 tag = 少推这类
 document.addEventListener("contextmenu", async (e) => {

@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import config as config_mod
-from . import discover, dm, interact, notify, report, watch
+from . import discover, dm, github as github_mod, interact, notify, report, watch
 from .api import BiliClient
 from .logbook import log, tail
 from .store import Store
@@ -42,6 +42,22 @@ class Runtime:
         self.client = client
         self.config_path = config_path
         self.lock = threading.Lock()
+        # GitHub 榜单缓存在内存里，别让 /api/state 去等网络
+        self.github_cache = {"items": [], "updated": 0, "window_days": 0}
+        self._load_github_cache()
+
+    def _load_github_cache(self) -> None:
+        try:
+            raw = self.store.get_meta("github_top", "")
+            if raw:
+                self.github_cache = {
+                    "items": json.loads(raw),
+                    "updated": float(self.store.get_meta("github_at", "0") or 0),
+                    "window_days": int(self.cfg.get("github", {}).get("window_days", 30)),
+                    "cached": True,
+                }
+        except (json.JSONDecodeError, ValueError):
+            pass
 
     # -------------------------------------------------------------- 读
 
@@ -123,8 +139,19 @@ class Runtime:
                 for row in self.store.list_feed_latest_batch(daily_count)
             ],
             "feed_total": self.store.feed_total(),
+            "github": self._github_view(),
             "logs": tail(50),
             "now": time.time(),
+        }
+
+    def _github_view(self) -> dict:
+        data = self.github_cache or {}
+        items = data.get("items") or []
+        return {
+            "items": items,
+            "window_days": int(data.get("window_days") or self.cfg.get("github", {}).get("window_days", 30)),
+            "updated": int(data.get("updated") or 0),
+            "age": _age(data.get("updated") or 0) if data.get("updated") else "",
         }
 
     # -------------------------------------------------------------- 写
@@ -197,6 +224,11 @@ class Runtime:
         for line in notify.notify_new(self.store, self.client, self.cfg):
             log(f"  · 通知 {line}")
         return result
+
+    def refresh_github(self, force: bool = False) -> dict:
+        data = github_mod.get_top(self.store, self.cfg, force=force)
+        self.github_cache = data
+        return data
 
     def flush_pending(self, limit: int = 3, dry_run: bool = False) -> dict:
         """把排队中的草稿按配速慢慢发出去。
@@ -290,6 +322,7 @@ class Worker(threading.Thread):
         self.last_poll = 0.0
         self.last_dm = 0.0
         self.last_discover = 0.0
+        self.last_github = 0.0
 
     def stop(self) -> None:
         self._stop.set()
@@ -349,6 +382,9 @@ class Worker(threading.Thread):
                 self._safe(self.rt.watch_now, "看视频")
             if report.due(self.rt.store, cfg):
                 self._safe(self.rt.send_report, "每日鱼报")
+            if first or now - self.last_github >= 3600:
+                self._safe(self.rt.refresh_github, "GitHub 热榜")
+                self.last_github = time.time()
             first = False
             self._stop.wait(5.0)
 
@@ -435,6 +471,10 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     reply = {"ok": True,
                              "message": f"私信：新 {result['new']} 条 / 会话 {result['sessions']} 个"}
+            elif path == "/api/github":
+                result = self.runtime.refresh_github(force=True)
+                reply = {"ok": bool(result.get("items")),
+                         "message": f"GitHub 热榜：{len(result.get('items') or [])} 个仓库"}
             elif path == "/api/tag":
                 reply = self.runtime.bump_tag(
                     str(payload.get("tag") or ""), float(payload.get("delta", 1))

@@ -42,6 +42,7 @@ for stream in (sys.stdout, sys.stderr):
 from bbot import config as config_mod  # noqa: E402
 from bbot import discover as discover_mod  # noqa: E402
 from bbot import dm as dm_mod  # noqa: E402
+from bbot import github  # noqa: E402
 from bbot import interact, llm, notify  # noqa: E402
 from bbot.api import BiliClient, BiliError  # noqa: E402
 from bbot.logbook import log  # noqa: E402
@@ -670,6 +671,20 @@ def cmd_spend(args) -> int:
     return 0
 
 
+def cmd_github(args) -> int:
+    """拉一次 GitHub AI 热榜（默认用 24 小时缓存）。"""
+    cfg, store, client = build(args)
+    data = github.get_top(store, cfg, force=args.force)
+    items = data.get("items") or []
+    print(f"近 {data.get('window_days', 30)} 天创建 · 按 star 排 · {len(items)} 个"
+          f"{'（缓存）' if data.get('cached') else '（刚拉的）'}")
+    for rank, repo in enumerate(items, 1):
+        print(f"{rank:>2}. {repo['name']:<42} ★{repo['stars']:<6} {repo.get('lang') or '':<10} "
+              f"{(repo.get('desc') or '')[:48]}")
+        print(f"    {repo['url']}")
+    return 0
+
+
 def cmd_flush(args) -> int:
     """手动补发一批排队中的草稿（限速照样生效）。"""
     cfg, store, client = build(args)
@@ -976,6 +991,9 @@ def main() -> int:
     prune_parser.add_argument("--days", type=float, default=2, help="超过几天算旧（默认 2）")
     prune_parser.add_argument("--yes", action="store_true", help="确认真的跳过")
 
+    github_parser = sub.add_parser("github", parents=[GLOBAL], help="看 GitHub AI 热榜")
+    github_parser.add_argument("--force", action="store_true", help="忽略缓存重新拉")
+
     args = parser.parse_args()
     args.config = getattr(args, "config", None)
     args.db = getattr(args, "db", None)
@@ -1013,6 +1031,7 @@ def main() -> int:
         "spend": cmd_spend,
         "flush": cmd_flush,
         "prune": cmd_prune,
+        "github": cmd_github,
         "discover": cmd_discover,
         "dm-dump": cmd_dm_dump,
         "tags": cmd_tags,

@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""发现链：热门 + 首页推荐 → 去重过滤 → 打分 → 按口味加权 → 每天挑固定条数。
+"""发现链：AI 相关视频 → 去重过滤 → 打分 → 按口味加权 → 每天挑固定条数。
+
+候选来自三路：B站 搜索（deepseek / 大模型 / AI编程 …）、科技排行榜、热门/推荐流，
+全部过一遍关键词判定（ai_filter），非 AI 的直接丢掉。
 
 每天一批（默认 10 条），带上 tag。你在面板上点感兴趣的 tag，那个 tag 下次加分，
 但加分有上限，还掺了随机抖动——不会变成回音壁。
@@ -10,17 +13,22 @@ from __future__ import annotations
 import random
 from datetime import datetime
 
-from . import llm
+from . import ai_filter, llm
 from .api import BiliClient, BiliError
 from .logbook import log
 from .store import Store
 
-SYSTEM = """你是 B站 内容策展助手。给用户挑「值得点开」的视频。
+DEFAULT_SEARCH_KEYWORDS = [
+    "deepseek", "大模型", "AI编程", "智能体", "agent", "harness", "AI工具",
+]
+
+SYSTEM = """你是 B站 内容策展助手，只给 AI / 编程 / 工具类视频打分。给用户挑「值得点开」的视频。
 
 判断标准（按重要性）：
-1. 有信息量或真有趣：能学到东西、有梗、有手艺、有故事，看完不亏。
-2. 不要纯标题党、不要带货推广、不要直播回放、不要低质搬运合集。
-3. 和用户兴趣相关加分，但兴趣之外真正好的东西也要能挑出来。
+1. 有信息量：教程、工具实测、原理讲解、工作流复盘、踩坑记录 —— 看完能学到东西。
+2. 纯娱乐要低分：鬼畜、整活、玩梗、新闻复读、标题党、情绪输出，就算标题里有 AI 也只给 3 分以下。
+3. 带货推广、直播回放、凑数合集、低质搬运，直接 0-2 分。
+4. 和用户兴趣相关加分，但兴趣之外真正好的东西也要能挑出来。
 
 输出：只输出 JSON 数组，不要解释，不要代码围栏。
 每个元素：{"i": 序号, "score": 0-10 的整数, "why": "15 字以内的理由"}
@@ -83,26 +91,60 @@ def _llm_score(cfg: dict, videos: list[dict], interests: list[str],
     return out
 
 
-def collect_candidates(client: BiliClient) -> list[dict]:
+def collect_candidates(client: BiliClient, cfg: dict | None = None) -> list[dict]:
+    """AI 相关的候选池：搜索 + 科技排行 + 热门/推荐，全部过一遍关键词。
+
+    B站 没有能直取的「人工智能」分区，所以搜索是最靠谱的一路：
+    按 deepseek / 大模型 / AI编程 / 智能体 这些词搜「综合排序」，
+    比「最新发布」干净得多（最新的全是玩梗视频）。
+    """
+    cfg = cfg or {}
+    ai_cfg = cfg.get("ai", {})
     videos: list[dict] = []
+
+    keywords = [str(k) for k in (ai_cfg.get("search_keywords") or DEFAULT_SEARCH_KEYWORDS)]
+    per_day = int(ai_cfg.get("search_per_day", 6))
+    size = int(ai_cfg.get("search_size", 20))
+    order = str(ai_cfg.get("search_order", "totalrank"))
+    for keyword in keywords[:per_day]:
+        try:
+            videos.extend(client.search_videos(keyword, size=size, order=order))
+        except BiliError as exc:
+            log(f"  ! 搜索「{keyword}」失败：{exc.code} {exc.message}")
+
     try:
-        for page in (1, 2):
-            videos.extend(client.popular(pn=page, ps=30))
+        videos.extend(client.ranking(int(ai_cfg.get("ranking_rid", 188))))
     except BiliError as exc:
-        log(f"  ! 热门拉取失败：{exc.code} {exc.message}")
-    try:
-        videos.extend(client.recommend(ps=20))
-    except BiliError as exc:
-        log(f"  ! 推荐流拉取失败（wbi 或风控）：{exc.code} {exc.message}")
+        log(f"  ! 科技排行失败：{exc.code} {exc.message}")
+
+    if ai_cfg.get("with_popular", True):
+        try:
+            for page in (1, 2):
+                videos.extend(client.popular(pn=page, ps=30))
+        except BiliError as exc:
+            log(f"  ! 热门拉取失败：{exc.code} {exc.message}")
+        try:
+            videos.extend(client.recommend(ps=20))
+        except BiliError as exc:
+            log(f"  ! 推荐流拉取失败（wbi 或风控）：{exc.code} {exc.message}")
 
     seen: set[str] = set()
     unique = []
+    dropped = 0
     for video in videos:
         bvid = video.get("bvid") or ""
         if not bvid or bvid in seen:
             continue
         seen.add(bvid)
+        if not ai_filter.is_ai(video, cfg):
+            dropped += 1
+            continue
         unique.append(video)
+
+    cap = int(ai_cfg.get("candidate_cap", 80))
+    if len(unique) > cap:
+        unique = unique[:cap]
+    log(f"  · 候选 {len(unique)} 条（非 AI 丢掉 {dropped} 条）")
     return unique
 
 
@@ -156,7 +198,7 @@ def run_once(store: Store, client: BiliClient, cfg: dict, quiet: bool = False) -
     tag_limit = int(discover_cfg.get("tag_fetch_limit", 30))
 
     result = {"fetched": 0, "scored": 0, "picked": 0, "errors": []}
-    candidates = collect_candidates(client)
+    candidates = collect_candidates(client, cfg)
     result["fetched"] = len(candidates)
 
     fresh = []

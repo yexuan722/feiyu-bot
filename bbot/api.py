@@ -169,6 +169,12 @@ class BiliClient:
                     time.sleep(1.0 + attempt)
                     continue
                 raise BiliError(-1, f"网络不通：{exc.reason}", url) from exc
+            except (TimeoutError, OSError) as exc:
+                # 读超时有时不包成 URLError，直接是 socket.timeout
+                if attempt < 2:
+                    time.sleep(1.0 + attempt)
+                    continue
+                raise BiliError(-1, f"网络超时：{exc}", url) from exc
 
         self.last_ok = time.time()
 
@@ -494,6 +500,90 @@ class BiliClient:
                     "pic": video.get("pic", ""),
                     "url": f"https://www.bilibili.com/video/{bvid}",
                     "source": "推荐",
+                }
+            )
+        return out
+
+    # ---------------------------------------------------------------- 读：搜索 / 排行
+
+    @staticmethod
+    def _parse_seconds(text: str) -> int:
+        """搜索接口的时长是 '12:34' 这种字符串。"""
+        parts = str(text or "").split(":")
+        try:
+            nums = [int(p) for p in parts]
+        except ValueError:
+            return 0
+        seconds = 0
+        for num in nums:
+            seconds = seconds * 60 + num
+        return seconds
+
+    def search_videos(self, keyword: str, page: int = 1, size: int = 20,
+                      order: str = "pubdate") -> list[dict]:
+        """按关键词搜视频。走 wbi 签名的搜索接口，需要登录态。"""
+        data = self._request(
+            f"{API}/x/web-interface/wbi/search/type",
+            params={
+                "search_type": "video",
+                "keyword": keyword,
+                "page": page,
+                "page_size": size,
+                "order": order,          # pubdate 最新 / click 最多播放 / totalrank 综合
+                "duration": 0,
+            },
+            use_wbi=True,
+            referer="https://search.bilibili.com/",
+        ) or {}
+        out = []
+        for item in (data.get("result") or []):
+            bvid = str(item.get("bvid") or "")
+            if not bvid.startswith("BV"):
+                continue
+            title = re.sub(r"<[^>]+>", "", str(item.get("title") or ""))
+            desc = re.sub(r"<[^>]+>", "", str(item.get("description") or ""))
+            out.append(
+                {
+                    "bvid": bvid,
+                    "aid": int(item.get("aid") or 0),
+                    "title": title,
+                    "desc": desc[:300],
+                    "tname": item.get("typename") or "",
+                    "duration": self._parse_seconds(item.get("duration")),
+                    "owner": item.get("author") or "",
+                    "view_count": int(item.get("play") or 0),
+                    "pic": item.get("pic") or "",
+                    "pubdate": int(item.get("pubdate") or 0),
+                    "url": f"https://www.bilibili.com/video/{bvid}",
+                    "source": f"搜索·{keyword}",
+                }
+            )
+        return out
+
+    def ranking(self, rid: int = 188) -> list[dict]:
+        """分区排行榜（188 = 科技）。时好时坏，失败就当没有。"""
+        data = self._request(
+            f"{API}/x/web-interface/ranking/v2",
+            params={"rid": rid, "type": "all"},
+        ) or {}
+        out = []
+        for video in (data.get("list") or []):
+            bvid = str(video.get("bvid") or "")
+            if not bvid:
+                continue
+            out.append(
+                {
+                    "bvid": bvid,
+                    "aid": int(video.get("aid") or 0),
+                    "title": video.get("title", ""),
+                    "desc": (video.get("desc") or "")[:300],
+                    "tname": video.get("tname", ""),
+                    "duration": int(video.get("duration") or 0),
+                    "owner": (video.get("owner") or {}).get("name", ""),
+                    "view_count": (video.get("stat") or {}).get("view", 0),
+                    "pic": video.get("pic", ""),
+                    "url": f"https://www.bilibili.com/video/{bvid}",
+                    "source": "科技排行",
                 }
             )
         return out

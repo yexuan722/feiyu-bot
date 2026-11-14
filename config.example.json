@@ -52,14 +52,31 @@
     "randomness": 1.2,
     "tag_fetch_limit": 30
   },
+  "ai": {
+    "search_keywords": ["deepseek", "大模型", "AI编程", "智能体", "agent", "harness", "AI工具"],
+    "search_per_day": 6,
+    "search_size": 20,
+    "search_order": "totalrank",
+    "ranking_rid": 188,
+    "with_popular": true,
+    "candidate_cap": 80,
+    "extra_keywords": [],
+    "exclude_keywords": ["抽奖", "带货", "返现", "优惠券"]
+  },
+  "github": {
+    "enabled": true,
+    "window_days": 30,
+    "top": 10,
+    "refresh_hours": 24,
+    "queries": ["ai", "llm", "agent", "mcp", "deepseek"]
+  },
   "interests": [
-    "游戏实况",
-    "独立游戏",
-    "硬核科普",
-    "美食",
-    "鬼畜",
-    "编程/技术",
-    "动画杂谈"
+    "AI 工具",
+    "大模型",
+    "DeepSeek",
+    "智能体 / Agent",
+    "编程与开发",
+    "AI 教程"
   ],
   "notify": {
     "webhook_enabled": false,
@@ -72,6 +89,18 @@
   "server": {
     "host": "127.0.0.1",
     "port": 8765
+  },
+  "watch": {
+    "enabled": true,
+    "per_day": 3,
+    "max_duration_minutes": 30,
+    "at": "14:00",
+    "push_useful": true
+  },
+  "flush": {
+    "enabled": true,
+    "max_age_minutes": 120,
+    "per_round": 3
   },
   "watchdog": {
     "interval_seconds": 180

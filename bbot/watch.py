@@ -11,12 +11,20 @@ import random
 import time
 from datetime import datetime
 
-from . import interact, llm
+from . import discover, interact, llm
 from .api import BiliClient, BiliError
 from .logbook import log
 from .store import Store
 
 MAX_COMMENT_CHARS = 120
+
+JUDGE_SYSTEM = """你在判断一条 B站 视频对「用 DeepSeek Harness（DSH）、写代码、搭 AI agent」有没有实际用处。
+
+算有用：新工具 / 新插件 / 新用法 / 可复现的工作流 / 踩坑经验 / 能直接抄的技巧。
+不算：纯观点、新闻复读、标题党、课程目录、广告带货、只是提到 AI 的娱乐视频。
+
+只输出一行 JSON，不要解释：
+{"useful": true/false, "reason": "20 字以内的理由"}"""
 
 SYSTEM_RULES = """你刚看了一个 B站 视频，现在在评论区回一条话。
 
@@ -36,7 +44,7 @@ def _fmt_duration(seconds: int) -> str:
 
 
 def _video_pool(store: Store, client: BiliClient, cfg: dict) -> list[dict]:
-    """候选池：今日推荐的优先，不够再补热门。"""
+    """候选池：今日推荐的 AI 视频优先，不够再补一轮 AI 候选（搜索+排行+热门）。"""
     pool: list[dict] = []
     used: set[str] = set()
     watched = {row["bvid"] for row in store.watch_logs()}
@@ -58,16 +66,16 @@ def _video_pool(store: Store, client: BiliClient, cfg: dict) -> list[dict]:
             }
         )
 
-    if len(pool) < 8:
+    if len(pool) < 6:
         try:
-            for video in client.popular(pn=1, ps=30):
+            for video in discover.collect_candidates(client, cfg):
                 bvid = video.get("bvid") or ""
                 if not bvid or bvid in used or bvid in watched:
                     continue
                 used.add(bvid)
-                pool.append(dict(video, source="热门"))
+                pool.append(dict(video, source=video.get("source") or "AI 候选"))
         except BiliError as exc:
-            log(f"  ! 拉热门失败：{exc.code} {exc.message}")
+            log(f"  ! 拉 AI 候选失败：{exc.code} {exc.message}")
 
     return pool
 
@@ -128,6 +136,59 @@ def build_comment_reply(cfg: dict, video: dict, subtitle: str, comment: dict,
     )
 
 
+def judge_useful(cfg: dict, video: dict, subtitle: str, store=None) -> dict | None:
+    """让模型判断这条视频对编写 DSH / agent 是否有实际用处。"""
+    parts = [
+        f"视频：{video.get('title', '')}",
+        f"UP主：{video.get('owner', '')}",
+        f"时长：{_fmt_duration(video.get('duration', 0))}",
+    ]
+    desc = (video.get("desc") or "").strip()
+    if desc:
+        parts.append(f"简介：{desc[:200]}")
+    if subtitle:
+        parts.append(f"字幕节选：\n{subtitle[:2500]}")
+    raw = llm.chat(
+        cfg,
+        [
+            {"role": "system", "content": JUDGE_SYSTEM},
+            {"role": "user", "content": "\n\n".join(parts)},
+        ],
+        temperature=0.2,
+        max_tokens=80,
+        store=store,
+    )
+    try:
+        data = llm.extract_json(raw)
+    except llm.LLMError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def push_useful(store: Store, client: BiliClient, cfg: dict, video: dict,
+                reason: str) -> bool:
+    """把「可能用得上」的视频私信给大号。同一个视频只推一次。"""
+    bvid = video.get("bvid") or ""
+    target = str(cfg.get("report", {}).get("to_uid") or "").strip()
+    if not bvid or not target:
+        return False
+    if store.get_meta(f"pushed_{bvid}"):
+        return False
+    text = (
+        "🐟 这条可能用得上 (｡•̀ᴗ•́)و✧\n"
+        f"《{video.get('title', '')[:40]}》\n"
+        f"{reason}\n"
+        f"https://www.bilibili.com/video/{bvid}"
+    )
+    try:
+        client.send_dm(int(target), text)
+    except BiliError as exc:
+        log(f"  ! 推荐私信失败：{exc.code} {exc.message}")
+        return False
+    store.set_meta(f"pushed_{bvid}", str(int(time.time())))
+    return True
+
+
 def watch_one(store: Store, client: BiliClient, cfg: dict, video: dict,
               my_uid: int, dry_run: bool = False) -> dict:
     watch_cfg = cfg.get("watch", {})
@@ -162,6 +223,20 @@ def watch_one(store: Store, client: BiliClient, cfg: dict, video: dict,
                 stats["notes"].append("这条没有字幕")
         except BiliError as exc:
             stats["notes"].append(f"字幕失败：{exc.message[:40]}")
+
+    # 有没有用得上的东西？有就单独私信给饲养员
+    if watch_cfg.get("push_useful", True):
+        try:
+            verdict = judge_useful(cfg, info, subtitle, store=store)
+        except llm.LLMError as exc:
+            verdict = None
+            stats["notes"].append(f"判断失败：{str(exc)[:40]}")
+        if verdict and verdict.get("useful"):
+            reason = str(verdict.get("reason") or "")[:40]
+            if push_useful(store, client, cfg, info, reason):
+                stats["notes"].append(f"推给你了：{reason}")
+            else:
+                stats["notes"].append(f"值得推，但没发出去：{reason}")
 
     comments = _pick_comments(client, aid, my_uid, store, cfg)
     stats["comments"] = len(comments)
