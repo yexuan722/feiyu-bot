@@ -394,9 +394,17 @@ function renderPills(st) {
 
   const dc = st.discover_cfg || {};
   const todayCount = (st.feed || []).length;
-  $("discoverHint").textContent = dc.mode === "daily"
-    ? `今天这批 ${todayCount} 条（共 ${st.feed_total ?? todayCount}）· 每天 ${dc.daily_at} · 点开直跳 B站`
-    : `点开直接跳 B站`;
+  const WEEK_NAMES = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+  if (dc.mode === "weekly") {
+    const when = `${WEEK_NAMES[dc.weekly_day ?? 0] || "周一"} ${dc.weekly_at || "09:00"}`;
+    $("discoverHint").textContent =
+      `这批 ${todayCount} 条（共 ${st.feed_total ?? todayCount}）· 每${when}换一批 · 点开直跳 B站`;
+  } else if (dc.mode === "daily") {
+    $("discoverHint").textContent =
+      `今天这批 ${todayCount} 条（共 ${st.feed_total ?? todayCount}）· 每天 ${dc.daily_at} · 点开直跳 B站`;
+  } else {
+    $("discoverHint").textContent = `点开直接跳 B站`;
+  }
 }
 
 function draftCard(d, mode) {

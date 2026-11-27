@@ -245,12 +245,30 @@ python feiyu_bot.py install --task
 
 右边 **本鱼捞的**：
 
-- 每天固定一批（默认 10 条），按 AI 打分排序，`9 分` 以上是橙色
+- 默认**每周换一批**（周一 09:00，一次 12 条），按 AI 打分排序，`9 分` 以上是橙色
+- 想改成每天或者每 N 分钟，见下面「多久换一批」
 - 点标题直跳 B站；`没意思` 以后不再出现
 - 标题下面是 **tag**：**左键点** = 以后多推这类，**右键点** = 少推这类
 - 下方「口味权重」显示当前偏好，可以一键清零
 
 底部 **运行日志**：后台每轮干了什么，出错也在里面。
+
+### 多久换一批
+
+```json
+"discover": { "mode": "weekly", "weekly_day": 0, "weekly_at": "09:00", "daily_count": 12 }
+```
+
+| `mode` | 什么时候跑 | 相关字段 |
+|---|---|---|
+| `weekly`（默认） | 每周某天到点跑一次 | `weekly_day`（0=周一…6=周日）、`weekly_at` |
+| `daily` | 每天到点跑一次 | `daily_at` |
+| `interval` | 每 N 分钟跑一次 | `interval_minutes` |
+
+`daily_count` 是**每次挑几条**：weekly 模式下这个数就是一周的量。
+
+> 「看视频」还是每天 3 条，不受这里影响。一周 12 条的池子只够看 4 天，
+> 剩下几天它会自己现捞 AI 候选补上（`watch._video_pool` 的兜底），不会因为没推荐就停。
 
 ### 回复位置
 
@@ -526,9 +544,11 @@ python feiyu_bot.py mode               # 看现在是什么模式
 | `dm.poll_seconds` | `300` | 多久扫一次私信 |
 | `dm.max_per_hour` / `min_gap_seconds` | 5 / 30 | 私信限速 |
 | `dm.allowed_uids` / `blocked_uids` | `[]` | 私信白名单/黑名单 |
-| `discover.mode` | `daily` | `daily` 每天一批，`interval` 按分钟轮询 |
-| `discover.daily_at` | `09:00` | 每天几点跑（本地时间） |
-| `discover.daily_count` | `10` | 每天固定挑几条 |
+| `discover.mode` | `weekly` | `weekly` 每周一批，`daily` 每天一批，`interval` 按分钟轮询 |
+| `discover.weekly_day` | `0` | 周几跑：0=周一 … 6=周日 |
+| `discover.weekly_at` | `09:00` | 那天的几点跑（本地时间） |
+| `discover.daily_at` | `09:00` | `daily` 模式的几点跑 |
+| `discover.daily_count` | `12` | 每次固定挑几条（weekly 模式下就是这一周的量） |
 | `discover.interval_minutes` | `180` | `interval` 模式的间隔 |
 | `discover.min_score` | 6 | 低于这个分数不投喂 |
 | `discover.block_keywords` | 广告/抽奖/… | 标题命中就跳过 |

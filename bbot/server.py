@@ -102,6 +102,8 @@ class Runtime:
             "discover_cfg": {
                 "mode": self.cfg.get("discover", {}).get("mode", "daily"),
                 "daily_at": self.cfg.get("discover", {}).get("daily_at", "09:00"),
+                "weekly_day": int(self.cfg.get("discover", {}).get("weekly_day", 0)),
+                "weekly_at": self.cfg.get("discover", {}).get("weekly_at", "09:00"),
                 "daily_count": self.cfg.get("discover", {}).get("daily_count", 10),
             },
             "budget": {
@@ -220,7 +222,7 @@ class Runtime:
     def discover(self) -> dict:
         log("· 去首页捞视频")
         result = discover.run_once(self.store, self.client, self.cfg)
-        discover.mark_daily(self.store)
+        discover.mark_done(self.store, self.cfg)
         for line in notify.notify_new(self.store, self.client, self.cfg):
             log(f"  · 通知 {line}")
         return result
@@ -341,11 +343,17 @@ class Worker(threading.Thread):
         disc_cfg = cfg.get("discover", {})
         interval_seconds = max(300.0, float(disc_cfg.get("interval_minutes", 180)) * 60)
 
-        plan = (
-            f"推荐：每天 {disc_cfg.get('daily_at', '09:00')} 挑 {disc_cfg.get('daily_count', 10)} 条"
-            if (disc_cfg.get("mode") or "daily") == "daily"
-            else f"推荐：每 {int(interval_seconds // 60)} 分钟跑一次"
-        )
+        mode = disc_cfg.get("mode") or "daily"
+        if mode == "weekly":
+            week_names = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+            day = week_names[int(disc_cfg.get("weekly_day", 0)) % 7]
+            plan = (f"推荐：每{day} {disc_cfg.get('weekly_at', '09:00')} "
+                    f"挑 {disc_cfg.get('daily_count', 12)} 条")
+        elif mode == "daily":
+            plan = (f"推荐：每天 {disc_cfg.get('daily_at', '09:00')} "
+                    f"挑 {disc_cfg.get('daily_count', 10)} 条")
+        else:
+            plan = f"推荐：每 {int(interval_seconds // 60)} 分钟跑一次"
         watch_cfg = cfg.get("watch", {})
         extra = ""
         if watch_cfg.get("enabled", True):
@@ -371,9 +379,9 @@ class Worker(threading.Thread):
             if dm_cfg.get("enabled", True) and (first or now - self.last_dm >= dm_seconds):
                 self._safe(self.rt.poll_dm, "扫私信")
                 self.last_dm = time.time()
-            if (disc_cfg.get("mode") or "daily") == "daily":
-                if discover.daily_due(self.rt.store, cfg):
-                    self._safe(self.rt.discover, "每日推荐")
+            if mode in ("daily", "weekly"):
+                if discover.due(self.rt.store, cfg):
+                    self._safe(self.rt.discover, "推荐")
                     self.last_discover = time.time()
             elif first or now - self.last_discover >= interval_seconds:
                 self._safe(self.rt.discover, "捞视频")

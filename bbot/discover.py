@@ -105,12 +105,15 @@ def collect_candidates(client: BiliClient, cfg: dict | None = None) -> list[dict
     keywords = [str(k) for k in (ai_cfg.get("search_keywords") or DEFAULT_SEARCH_KEYWORDS)]
     per_day = int(ai_cfg.get("search_per_day", 6))
     size = int(ai_cfg.get("search_size", 20))
+    pages = max(1, int(ai_cfg.get("search_pages", 2)))
     order = str(ai_cfg.get("search_order", "totalrank"))
     for keyword in keywords[:per_day]:
-        try:
-            videos.extend(client.search_videos(keyword, size=size, order=order))
-        except BiliError as exc:
-            log(f"  ! 搜索「{keyword}」失败：{exc.code} {exc.message}")
+        for page in range(1, pages + 1):
+            try:
+                videos.extend(client.search_videos(keyword, page=page, size=size, order=order))
+            except BiliError as exc:
+                log(f"  ! 搜索「{keyword}」第 {page} 页失败：{exc.code} {exc.message}")
+                break
 
     try:
         videos.extend(client.ranking(int(ai_cfg.get("ranking_rid", 188))))
@@ -270,16 +273,20 @@ def run_once(store: Store, client: BiliClient, cfg: dict, quiet: bool = False) -
     return result
 
 
+def _parse_at(text: str, fallback: tuple[int, int] = (9, 0)) -> tuple[int, int]:
+    try:
+        hour, minute = (int(part) for part in str(text).split(":", 1))
+        return hour, minute
+    except (ValueError, TypeError):
+        return fallback
+
+
 def daily_due(store: Store, cfg: dict) -> bool:
     """daily 模式：到点且今天还没跑过。"""
     discover_cfg = cfg.get("discover", {})
     if (discover_cfg.get("mode") or "daily") != "daily":
         return False
-    at = str(discover_cfg.get("daily_at") or "09:00")
-    try:
-        hour, minute = (int(part) for part in at.split(":", 1))
-    except (ValueError, TypeError):
-        hour, minute = 9, 0
+    hour, minute = _parse_at(discover_cfg.get("daily_at") or "09:00")
     now = datetime.now()
     last = store.get_meta("last_daily_date")
     if last == now.strftime("%Y-%m-%d"):
@@ -290,5 +297,56 @@ def daily_due(store: Store, cfg: dict) -> bool:
     return (now.hour, now.minute) >= (hour, minute)
 
 
+def weekly_due(store: Store, cfg: dict) -> bool:
+    """weekly 模式：到了指定星期几的指定时间，且这一周还没跑过。
+
+    weekly_day: 0=周一 … 6=周日（和 datetime.weekday() 一致）。
+    """
+    discover_cfg = cfg.get("discover", {})
+    if (discover_cfg.get("mode") or "daily") != "weekly":
+        return False
+    hour, minute = _parse_at(discover_cfg.get("weekly_at") or "09:00")
+    try:
+        weekday = int(discover_cfg.get("weekly_day", 0))
+    except (TypeError, ValueError):
+        weekday = 0
+    now = datetime.now()
+    iso = now.isocalendar()
+    week_key = f"{iso[0]}-W{iso[1]:02d}"
+    last = store.get_meta("last_weekly_week")
+    if last == week_key:
+        return False
+    if not last:
+        # 第一次跑：当天就先给一批，别让人干等一周
+        return True
+    if now.weekday() < weekday:
+        # 这周该发的日子还没到
+        return False
+    if now.weekday() == weekday and (now.hour, now.minute) < (hour, minute):
+        return False
+    return True
+
+
+def due(store: Store, cfg: dict) -> bool:
+    """按配置的模式判断该不该跑。"""
+    mode = (cfg.get("discover", {}).get("mode") or "daily")
+    if mode == "weekly":
+        return weekly_due(store, cfg)
+    if mode == "daily":
+        return daily_due(store, cfg)
+    return False  # interval 模式由 worker 自己按分钟数算
+
+
 def mark_daily(store: Store) -> None:
     store.set_meta("last_daily_date", datetime.now().strftime("%Y-%m-%d"))
+
+
+def mark_done(store: Store, cfg: dict) -> None:
+    """按模式记一笔，免得同一天/同一周重复跑。"""
+    mode = (cfg.get("discover", {}).get("mode") or "daily")
+    now = datetime.now()
+    if mode == "weekly":
+        iso = now.isocalendar()
+        store.set_meta("last_weekly_week", f"{iso[0]}-W{iso[1]:02d}")
+    else:
+        mark_daily(store)

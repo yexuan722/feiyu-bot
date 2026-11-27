@@ -39,9 +39,11 @@
     "blocked_uids": []
   },
   "discover": {
-    "mode": "daily",
+    "mode": "weekly",
+    "weekly_day": 0,
+    "weekly_at": "09:00",
     "daily_at": "09:00",
-    "daily_count": 10,
+    "daily_count": 12,
     "interval_minutes": 180,
     "min_score": 6,
     "min_duration_seconds": 60,

@@ -72,10 +72,14 @@ DEFAULTS: dict = {
         "blocked_uids": [],
     },
     "discover": {
-        # daily = 每天到点跑一次；interval = 每 interval_minutes 跑一次
-        "mode": "daily",
+        # daily = 每天到点跑一次；weekly = 每周某天跑一次；interval = 每 interval_minutes 跑一次
+        "mode": "weekly",
         "daily_at": "09:00",
-        "daily_count": 10,
+        # weekly_day: 0=周一 … 6=周日
+        "weekly_day": 0,
+        "weekly_at": "09:00",
+        # 每次挑几条（weekly 模式下就是这一周的量）
+        "daily_count": 12,
         "interval_minutes": 180,
         "min_score": 6,
         "min_duration_seconds": 60,
@@ -93,11 +97,13 @@ DEFAULTS: dict = {
         "search_keywords": ["deepseek", "大模型", "AI编程", "智能体", "agent", "harness", "AI工具"],
         "search_per_day": 6,
         "search_size": 20,
+        # 每个词翻几页。一周一批的话，池子要挖深一点才凑得满
+        "search_pages": 2,
         # totalrank 综合 / pubdate 最新 / click 最多播放
         "search_order": "totalrank",
         "ranking_rid": 188,
         "with_popular": True,
-        "candidate_cap": 80,
+        "candidate_cap": 150,
         # 关键词表：命中任意一个就算 AI 相关；额外关键词/屏蔽词走这两个
         "extra_keywords": [],
         "exclude_keywords": ["抽奖", "带货", "返现", "优惠券"],
